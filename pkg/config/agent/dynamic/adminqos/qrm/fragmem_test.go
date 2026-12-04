@@ -23,6 +23,7 @@ import (
 
 	apiconfig "github.com/kubewharf/katalyst-api/pkg/apis/config/v1alpha1"
 	"github.com/kubewharf/katalyst-core/pkg/config/agent/dynamic/crd"
+	"github.com/kubewharf/katalyst-core/pkg/util/syntax"
 )
 
 func TestParseTHPDefragPolicy(t *testing.T) {
@@ -122,4 +123,81 @@ func TestFragMemConfigurationApplyConfiguration(t *testing.T) {
 	as.NotSame(&proactiveness, conf.VMCompactionProactiveness)
 	proactiveness = 50
 	as.Equal(int64(0), *conf.VMCompactionProactiveness, "live configuration must not alias AQC fields")
+}
+
+func TestFragMemConfigurationStartupFallback(t *testing.T) {
+	t.Parallel()
+
+	zero, twenty := int64(0), int64(20)
+	for _, tt := range []struct {
+		name          string
+		policy        apiconfig.THPDefragPolicy
+		proactiveness *int64
+	}{
+		{name: "unset startup settings"},
+		{name: "explicit startup zero", policy: apiconfig.THPDefragPolicyMadvise, proactiveness: &zero},
+		{name: "configured startup settings", policy: apiconfig.THPDefragPolicyMadvise, proactiveness: &twenty},
+	} {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			defaults := &FragMemConfiguration{
+				EnableFragMem:              true,
+				MemFragScoreAsync:          80,
+				THPDefaultConfig:           apiconfig.THPModeMadvise,
+				THPHighOrderScoreThreshold: 85,
+				THPDefragPolicy:            tt.policy,
+				VMCompactionProactiveness:  tt.proactiveness,
+			}
+			for _, removed := range []string{"fields", "fragmem", "memory", "qrm", "aqc"} {
+				t.Logf("remove %s configuration", removed)
+				policy, proactiveness := apiconfig.THPDefragPolicyNever, int64(0)
+				fragMem := &apiconfig.FragMemConfig{
+					THPDefragPolicy:           &policy,
+					VMCompactionProactiveness: &proactiveness,
+				}
+				input := &crd.DynamicConfigCRD{
+					AdminQoSConfiguration: &apiconfig.AdminQoSConfiguration{
+						Spec: apiconfig.AdminQoSConfigurationSpec{
+							Config: apiconfig.AdminQoSConfig{
+								QRMPluginConfig: &apiconfig.QRMPluginConfig{
+									MemoryPluginConfig: &apiconfig.MemoryPluginConfig{
+										FragMemConfig: fragMem,
+									},
+								},
+							},
+						},
+					},
+				}
+
+				current := syntax.DeepCopy(defaults).(*FragMemConfiguration)
+				current.ApplyConfiguration(input)
+				require.Equal(t, policy, current.THPDefragPolicy)
+				require.Equal(t, &proactiveness, current.VMCompactionProactiveness)
+				require.NotSame(t, &proactiveness, current.VMCompactionProactiveness)
+				require.Equal(t, tt.policy, defaults.THPDefragPolicy)
+				require.Equal(t, tt.proactiveness, defaults.VMCompactionProactiveness)
+
+				switch removed {
+				case "fields":
+					fragMem.THPDefragPolicy = nil
+					fragMem.VMCompactionProactiveness = nil
+				case "fragmem":
+					input.AdminQoSConfiguration.Spec.Config.QRMPluginConfig.MemoryPluginConfig.FragMemConfig = nil
+				case "memory":
+					input.AdminQoSConfiguration.Spec.Config.QRMPluginConfig.MemoryPluginConfig = nil
+				case "qrm":
+					input.AdminQoSConfiguration.Spec.Config.QRMPluginConfig = nil
+				case "aqc":
+					input.AdminQoSConfiguration = nil
+				}
+
+				// Each dynamic update is built from a fresh copy of startup defaults.
+				current = syntax.DeepCopy(defaults).(*FragMemConfiguration)
+				current.ApplyConfiguration(input)
+				require.Equal(t, defaults, current, "removal must restore startup settings, including nil and zero")
+			}
+		})
+	}
 }

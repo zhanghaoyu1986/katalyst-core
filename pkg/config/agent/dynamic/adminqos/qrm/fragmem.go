@@ -109,24 +109,6 @@ func getFragMemConfig(conf *crd.DynamicConfigCRD) *apiconfig.FragMemConfig {
 	return nil
 }
 
-// ValidateConfiguration checks explicit AQC settings before the configuration is applied.
-// An explicit empty THP policy is invalid; omitted fields preserve startup settings.
-func (c *FragMemConfiguration) ValidateConfiguration(conf *crd.DynamicConfigCRD) error {
-	if config := getFragMemConfig(conf); config != nil {
-		if config.THPDefragPolicy != nil {
-			if err := validateTHPDefragPolicy(*config.THPDefragPolicy); err != nil {
-				return err
-			}
-		}
-		if config.VMCompactionProactiveness != nil {
-			if err := validateVMCompactionProactiveness(*config.VMCompactionProactiveness); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
 func (c *FragMemConfiguration) ApplyConfiguration(conf *crd.DynamicConfigCRD) {
 	if config := getFragMemConfig(conf); config != nil {
 		if config.EnableFragMem != nil {

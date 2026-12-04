@@ -244,18 +244,6 @@ func TestSetMemTHP_HotUpdateEnableFragMem(t *testing.T) {
 func TestSetMemTHPDefragWithoutStaticTHP(t *testing.T) {
 	t.Parallel()
 
-	setMemTHPTestMu.Lock()
-	defer setMemTHPTestMu.Unlock()
-
-	oldEnabledPath := thpEnabledPath
-	oldShmemPath := thpShmemEnabledPath
-	oldDefragPath := thpDefragPath
-	defer func() {
-		thpEnabledPath = oldEnabledPath
-		thpShmemEnabledPath = oldShmemPath
-		thpDefragPath = oldDefragPath
-	}()
-
 	const initialTHP = "always [madvise] never\n"
 	const initialShmem = "always within_size [advise] never deny force\n"
 	const initialDefrag = "[always] defer defer+madvise madvise never\n"
@@ -338,7 +326,22 @@ func TestSetMemTHPDefragWithoutStaticTHP(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
+		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			setMemTHPTestMu.Lock()
+			defer setMemTHPTestMu.Unlock()
+
+			oldEnabledPath := thpEnabledPath
+			oldShmemPath := thpShmemEnabledPath
+			oldDefragPath := thpDefragPath
+			defer func() {
+				thpEnabledPath = oldEnabledPath
+				thpShmemEnabledPath = oldShmemPath
+				thpDefragPath = oldDefragPath
+			}()
+
 			thpFile := createTempFile(t, initialTHP)
 			shmemFile := createTempFile(t, initialShmem)
 			defragFile := createTempFile(t, initialDefrag)
@@ -844,11 +847,14 @@ func TestSetTHPModeAtPathIfExistsMissing(t *testing.T) {
 func TestSetTHPModeAtPathInvalid(t *testing.T) {
 	t.Parallel()
 
-	setMemTHPTestMu.Lock()
-	defer setMemTHPTestMu.Unlock()
-
 	for _, mode := range []string{"invalid", "defer", "defer+madvise"} {
+		mode := mode
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			setMemTHPTestMu.Lock()
+			defer setMemTHPTestMu.Unlock()
+
 			const initial = "always [madvise] never\n"
 			f := createTempFile(t, initial)
 			defer os.Remove(f)
@@ -866,9 +872,6 @@ func TestSetTHPModeAtPathInvalid(t *testing.T) {
 
 func TestSetTHPDefragPolicyAtPath(t *testing.T) {
 	t.Parallel()
-
-	setMemTHPTestMu.Lock()
-	defer setMemTHPTestMu.Unlock()
 
 	const initial = "[always] defer defer+madvise madvise never\n"
 	tests := []struct {
@@ -892,7 +895,13 @@ func TestSetTHPDefragPolicyAtPath(t *testing.T) {
 		{name: "reject unknown policy", policy: "invalid", want: initial, wantErr: true},
 	}
 	for _, tt := range tests {
+		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			setMemTHPTestMu.Lock()
+			defer setMemTHPTestMu.Unlock()
+
 			f := createTempFile(t, initial)
 			defer os.Remove(f)
 
@@ -960,12 +969,6 @@ func TestSetTHPDefragPolicyAtPathDoesNotRestoreMinFreeKbytes(t *testing.T) {
 func TestWriteTHPSettingAtPathVerification(t *testing.T) {
 	t.Parallel()
 
-	setMemTHPTestMu.Lock()
-	defer setMemTHPTestMu.Unlock()
-
-	oldApply := applyTHPModeAtPath
-	defer func() { applyTHPModeAtPath = oldApply }()
-
 	const initial = "[always] defer defer+madvise madvise never\n"
 	tests := []struct {
 		name       string
@@ -997,7 +1000,16 @@ func TestWriteTHPSettingAtPathVerification(t *testing.T) {
 		{name: "ambiguous initial selection", before: "[always] [defer] never\n", wantErr: "invalid THP setting content"},
 	}
 	for _, tt := range tests {
+		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			setMemTHPTestMu.Lock()
+			defer setMemTHPTestMu.Unlock()
+
+			oldApply := applyTHPModeAtPath
+			defer func() { applyTHPModeAtPath = oldApply }()
+
 			path := createTempFile(t, tt.before)
 			defer os.Remove(path)
 			writes := 0

@@ -2,7 +2,7 @@
 // +build linux
 
 /*
-Copyright 2026 The Katalyst Authors.
+Copyright 2022 The Katalyst Authors.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -53,6 +53,7 @@ func TestVMCompactionProactivenessDynamicConfiguration(t *testing.T) {
 	dynamicConf := dynamicconfig.NewDynamicAgentConfiguration()
 	zero, hundred := int64(0), int64(100)
 	emitter := &compactionProactivenessEmitter{}
+	// These updates share the host file and dynamic snapshot, so keep them ordered.
 	for _, tc := range []struct {
 		name      string
 		target    *int64
@@ -66,27 +67,26 @@ func TestVMCompactionProactivenessDynamicConfiguration(t *testing.T) {
 		{name: "removing target stops enforcement", want: "100\n"},
 		{name: "observe subsequent host change", hostValue: "30\n", want: "30\n"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.hostValue != "" {
-				require.NoError(t, os.WriteFile(path, []byte(tc.hostValue), 0o600))
-			}
-			oldTime := time.Unix(946684800, 0)
-			require.NoError(t, os.Chtimes(path, oldTime, oldTime))
-			// Replace the snapshot, as KCC does when an AQC update succeeds.
-			next := dynamicconfig.NewConfiguration()
-			next.FragMemConfiguration.VMCompactionProactiveness = tc.target
-			next.FragMemConfiguration.EnableFragMem = tc.enable
-			dynamicConf.SetDynamicConfiguration(next)
-			require.NoError(t, setVMCompactionProactivenessAtPath(dynamicConf, path, emitter))
-			data, err := os.ReadFile(path)
+		t.Logf("configuration update: %s", tc.name)
+		if tc.hostValue != "" {
+			require.NoError(t, os.WriteFile(path, []byte(tc.hostValue), 0o600))
+		}
+		oldTime := time.Unix(946684800, 0)
+		require.NoError(t, os.Chtimes(path, oldTime, oldTime))
+		// Replace the snapshot, as KCC does when an AQC update succeeds.
+		next := dynamicconfig.NewConfiguration()
+		next.FragMemConfiguration.VMCompactionProactiveness = tc.target
+		next.FragMemConfiguration.EnableFragMem = tc.enable
+		dynamicConf.SetDynamicConfiguration(next)
+		require.NoError(t, setVMCompactionProactivenessAtPath(dynamicConf, path, emitter))
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, string(data))
+		if tc.target == nil {
+			info, err := os.Stat(path)
 			require.NoError(t, err)
-			require.Equal(t, tc.want, string(data))
-			if tc.target == nil {
-				info, err := os.Stat(path)
-				require.NoError(t, err)
-				require.True(t, oldTime.Equal(info.ModTime()), "an unset target must not write")
-			}
-		})
+			require.True(t, oldTime.Equal(info.ModTime()), "an unset target must not write")
+		}
 	}
 	require.Equal(t, []int64{20, 0, 100, 100, 30}, emitter.values)
 }
