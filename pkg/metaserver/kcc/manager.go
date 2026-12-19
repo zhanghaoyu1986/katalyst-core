@@ -39,6 +39,7 @@ import (
 	pkgconfig "github.com/kubewharf/katalyst-core/pkg/config"
 	"github.com/kubewharf/katalyst-core/pkg/config/agent"
 	"github.com/kubewharf/katalyst-core/pkg/config/agent/dynamic"
+	dynamicqrm "github.com/kubewharf/katalyst-core/pkg/config/agent/dynamic/adminqos/qrm"
 	"github.com/kubewharf/katalyst-core/pkg/config/agent/dynamic/crd"
 	"github.com/kubewharf/katalyst-core/pkg/metaserver/agent/cnc"
 	"github.com/kubewharf/katalyst-core/pkg/metrics"
@@ -254,7 +255,9 @@ func (c *DynamicConfigManager) updateConfig(ctx context.Context) error {
 
 	klog.Infof("dynamic config crd is changed from %v to %v", c.lastDynamicConfigCRD, dynamicConfigCRD)
 	currentConfig := deepCopy(c.defaultConfig)
-	applyDynamicConfig(currentConfig, dynamicConfigCRD)
+	if err := applyDynamicConfig(currentConfig, dynamicConfigCRD); err != nil {
+		return err
+	}
 
 	var errList []error
 	for _, hook := range c.configHooks {
@@ -387,8 +390,12 @@ func getGVRToGVKMap() map[schema.GroupVersionResource]schema.GroupVersionKind {
 
 func applyDynamicConfig(config *dynamic.Configuration,
 	dynamicConfigCRD *crd.DynamicConfigCRD,
-) {
+) error {
+	if err := dynamicqrm.ValidateNumaMemCompactConfiguration(dynamicConfigCRD); err != nil {
+		return err
+	}
 	config.ApplyConfiguration(dynamicConfigCRD)
+	return nil
 }
 
 func deepCopy(src *dynamic.Configuration) *dynamic.Configuration {

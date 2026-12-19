@@ -454,7 +454,7 @@ func Test_applyDynamicConfig(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			applyDynamicConfig(tt.args.currentConfig, tt.args.dynamicConf)
+			require.NoError(t, applyDynamicConfig(tt.args.currentConfig, tt.args.dynamicConf))
 			got := tt.args.currentConfig
 			require.True(t, tt.want(got))
 		})
@@ -516,6 +516,79 @@ func TestDynamicConfigManager_updateConfigPreservesFragMemDefaults(t *testing.T)
 	require.Equal(t, 80, got.MemFragScoreAsync)
 	require.Equal(t, v1alpha1.THPModeMadvise, got.THPDefaultConfig)
 	require.Equal(t, 85, got.THPHighOrderScoreThreshold)
+}
+
+func TestDynamicConfigManager_updateConfigNumaMemCompactDropCache(t *testing.T) {
+	t.Parallel()
+
+	enabled, disabled := true, false
+	pageCache, reclaimableSlab, both := int64(1), int64(2), int64(3)
+	negative, zero, aboveRange := int64(-1), int64(0), int64(4)
+	largeValue := int64(1<<32 + 1)
+
+	for _, tt := range []struct {
+		name      string
+		config    *v1alpha1.NumaMemCompactConfig
+		wantDrop  bool
+		wantValue int
+		wantError bool
+	}{
+		{name: "omitted object uses startup defaults", wantDrop: true, wantValue: 2},
+		{name: "omitted fields use startup defaults", config: &v1alpha1.NumaMemCompactConfig{}, wantDrop: true, wantValue: 2},
+		{name: "enable without a value", config: &v1alpha1.NumaMemCompactConfig{EnableNumaMemCompactDropCache: &enabled}, wantDrop: true, wantValue: 2},
+		{name: "explicit disable", config: &v1alpha1.NumaMemCompactConfig{EnableNumaMemCompactDropCache: &disabled}, wantValue: 2},
+		{name: "page cache", config: &v1alpha1.NumaMemCompactConfig{NumaMemCompactDropCacheValue: &pageCache}, wantDrop: true, wantValue: 1},
+		{name: "reclaimable slab", config: &v1alpha1.NumaMemCompactConfig{NumaMemCompactDropCacheValue: &reclaimableSlab}, wantDrop: true, wantValue: 2},
+		{name: "both caches", config: &v1alpha1.NumaMemCompactConfig{EnableNumaMemCompactDropCache: &enabled, NumaMemCompactDropCacheValue: &both}, wantDrop: true, wantValue: 3},
+		{name: "negative value", config: &v1alpha1.NumaMemCompactConfig{NumaMemCompactDropCacheValue: &negative}, wantError: true},
+		{name: "zero while disabled", config: &v1alpha1.NumaMemCompactConfig{EnableNumaMemCompactDropCache: &disabled, NumaMemCompactDropCacheValue: &zero}, wantError: true},
+		{name: "above range", config: &v1alpha1.NumaMemCompactConfig{NumaMemCompactDropCacheValue: &aboveRange}, wantError: true},
+		{name: "large value must not truncate to a valid selection", config: &v1alpha1.NumaMemCompactConfig{NumaMemCompactDropCacheValue: &largeValue}, wantError: true},
+	} {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			aqc := &v1alpha1.AdminQoSConfiguration{
+				ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: "test-namespace"},
+				Spec: v1alpha1.AdminQoSConfigurationSpec{
+					Config: v1alpha1.AdminQoSConfig{
+						QRMPluginConfig: &v1alpha1.QRMPluginConfig{
+							MemoryPluginConfig: &v1alpha1.MemoryPluginConfig{NumaMemCompactConfig: tt.config},
+						},
+					},
+				},
+			}
+			manager := constructTestDynamicConfigManager(t, "test-node", t.TempDir(), aqc)
+			manager.defaultConfig.EnableNumaMemCompactDropCache = true
+			manager.defaultConfig.NumaMemCompactDropCacheValue = 2
+			oldConfig := deepCopy(manager.defaultConfig)
+			oldConfig.EnableNumaMemCompactDropCache = false
+			oldConfig.NumaMemCompactDropCacheValue = 3
+			manager.conf.SetDynamicConfiguration(oldConfig)
+			before := deepCopy(oldConfig)
+
+			hookCalled := false
+			manager.AddConfigHook(func(context.Context, *dynamic.Configuration, *dynamic.Configuration) error {
+				hookCalled = true
+				return nil
+			})
+			err := manager.updateConfig(context.Background())
+			if tt.wantError {
+				require.ErrorContains(t, err, "must be one of 1, 2, 3")
+				require.Same(t, oldConfig, manager.conf.GetDynamicConfiguration())
+				require.Equal(t, before, manager.conf.GetDynamicConfiguration())
+				require.Nil(t, manager.lastDynamicConfigCRD)
+				require.False(t, hookCalled, "invalid configuration must be rejected before running hooks")
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, hookCalled)
+			require.Equal(t, tt.wantDrop, manager.conf.GetDynamicConfiguration().EnableNumaMemCompactDropCache)
+			require.Equal(t, tt.wantValue, manager.conf.GetDynamicConfiguration().NumaMemCompactDropCacheValue)
+			require.NotNil(t, manager.lastDynamicConfigCRD)
+		})
+	}
 }
 
 func Test_getGVRToKindMap(t *testing.T) {
